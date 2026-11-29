@@ -82,8 +82,32 @@ class TestSandbox:
     def test_python_test_no_tests(self, sample_project):
         with Sandbox(sample_project) as sandbox:
             output, rc = sandbox.run_python_tests(timeout=30)
-            # No tests dir, should report not found or fail gracefully
+            # No tests dir, should report not found or fail gracefully without claiming 0-test pass
             assert isinstance(output, str)
+            assert rc != 0
+
+    def test_python_tests_fall_back_to_unittest_when_pytest_missing(self, sample_project, monkeypatch):
+        test_file = Path(sample_project) / "test_unit.py"
+        test_file.write_text(
+            "import unittest\n"
+            "class Suite(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        self.assertEqual(1 + 1, 2)\n",
+            encoding="utf-8",
+        )
+        with Sandbox(sample_project) as sandbox:
+            original_run = sandbox.run_command
+
+            def fake_run(cmd, timeout=120, cwd=""):
+                if "pytest" in cmd:
+                    return f"{sys.executable}: No module named pytest", 1
+                return original_run(cmd, timeout=timeout, cwd=cwd)
+
+            monkeypatch.setattr(sandbox, "run_command", fake_run)
+            output, rc = sandbox.run_python_tests(timeout=30)
+
+        assert rc == 0, output
+        assert "Ran 1 test" in output
 
     def test_python_tests_use_current_interpreter(self, sample_project, monkeypatch):
         test_file = Path(sample_project) / "test_copy.py"

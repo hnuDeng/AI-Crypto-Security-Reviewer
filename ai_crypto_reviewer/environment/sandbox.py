@@ -129,6 +129,7 @@ class Sandbox:
             return self.run_command(test_command, timeout=timeout)
 
         # Try pytest first, then unittest
+        last_no_tests_result: tuple[str, int] | None = None
         for cmd in [
             [sys.executable, "-m", "pytest", "--tb=short", "-q"],
             [sys.executable, "-m", "pytest", "--tb=short", "-q", "tests/"],
@@ -136,9 +137,21 @@ class Sandbox:
             [sys.executable, "-m", "unittest", "discover"],
         ]:
             output, rc = self.run_command(cmd, timeout=timeout)
+            if "No module named" in output:
+                continue
+            if "pytest" in cmd and rc in (4, 5):
+                last_no_tests_result = last_no_tests_result or (output, rc)
+                continue
+            if "unittest" in cmd and "Ran 0 tests" in output:
+                last_no_tests_result = last_no_tests_result or (output, 5)
+                continue
+            if "unittest" in cmd and rc > 0 and "not importable" in output:
+                continue
             if rc >= 0:
                 return output, rc
 
+        if last_no_tests_result is not None:
+            return last_no_tests_result
         return "No test runner found (pytest/unittest)", -1
 
     def cleanup_sandbox(self) -> None:

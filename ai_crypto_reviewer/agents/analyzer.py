@@ -97,7 +97,7 @@ class AnalyzerAgent(BaseAgent):
         }
 
         for root, dirs, filenames in os.walk(target):
-            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            dirs[:] = [d for d in dirs if d not in skip_dirs and not d.endswith(".egg-info")]
             for fname in filenames:
                 if Path(fname).suffix.lower() in all_extensions:
                     files.append(os.path.join(root, fname))

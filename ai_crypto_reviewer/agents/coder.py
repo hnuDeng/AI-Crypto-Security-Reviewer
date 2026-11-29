@@ -38,19 +38,52 @@ class CoderAgent(BaseAgent):
     def execute(self, context: AgentContext) -> AgentContext:
         """Generate patches for all findings."""
         self.log(f"Generating patches for {len(context.findings)} findings")
-        patches: list[Patch] = []
+        candidates: list[Patch] = []
 
         for finding in context.findings:
             try:
                 patch = self._generate_patch(finding, context)
                 if patch and not patch.is_empty:
-                    patches.append(patch)
+                    candidates.append(patch)
             except Exception as e:
                 context.errors.append(f"Patch generation failed for {finding.rule_id}: {e}")
 
+        patches = self._select_non_conflicting_patches(candidates)
         context.patches = patches
         self.log(f"Generated {len(patches)} patches")
         return context
+
+    @staticmethod
+    def _select_non_conflicting_patches(candidates: list[Patch]) -> list[Patch]:
+        """Keep unique, non-overlapping patches per file, preferring fixes over warnings."""
+        fix_lines: set[tuple[str, int]] = {
+            (patch.file_path, patch.start_line)
+            for patch in candidates
+            if patch.kind == "fix" and patch.start_line > 0
+        }
+        seen_edits: set[tuple[str, str, str]] = set()
+        seen_lines: set[tuple[str, int]] = set()
+        selected: list[Patch] = []
+
+        for kind_pass in ("fix", "warning"):
+            for patch in candidates:
+                is_fix = patch.kind == "fix"
+                if (kind_pass == "fix") != is_fix:
+                    continue
+                line_key = (patch.file_path, patch.start_line)
+                if not is_fix and patch.start_line > 0 and line_key in fix_lines:
+                    continue
+                edit_key = (patch.file_path, patch.original_code, patch.patched_code)
+                if edit_key in seen_edits:
+                    continue
+                if patch.start_line > 0 and line_key in seen_lines:
+                    continue
+                seen_edits.add(edit_key)
+                if patch.start_line > 0:
+                    seen_lines.add(line_key)
+                selected.append(patch)
+
+        return selected
 
     def _generate_patch(self, finding: Finding, context: AgentContext) -> Patch | None:
         """Generate a patch for a single finding."""
@@ -130,8 +163,8 @@ class CoderAgent(BaseAgent):
         idx = finding.line_number - 1
         if 0 <= idx < len(lines):
             original = lines[idx]
-            if "eval(" in original:
-                fixed = original.replace("eval(", "ast.literal_eval(")
+            fixed = re.sub(r"\beval\(", "ast.literal_eval(", original)
+            if fixed != original:
                 lines[idx] = fixed
                 patched_source = "".join(lines)
                 return Patch(
@@ -168,16 +201,19 @@ class CoderAgent(BaseAgent):
         lines = source.splitlines(keepends=True)
         idx = finding.line_number - 1
         if 0 <= idx < len(lines):
-            lines[idx] = lines[idx].replace("yaml.load(", "yaml.safe_load(")
-            return Patch(
-                file_path=finding.file_path,
-                original_code=source,
-                patched_code="".join(lines),
-                description="Replaced yaml.load() with yaml.safe_load() for safe deserialization",
-                finding=finding,
-                start_line=finding.line_number,
-                end_line=finding.line_number,
-            )
+            original = lines[idx]
+            fixed = re.sub(r"\byaml\.load\(", "yaml.safe_load(", original)
+            if fixed != original:
+                lines[idx] = fixed
+                return Patch(
+                    file_path=finding.file_path,
+                    original_code=source,
+                    patched_code="".join(lines),
+                    description="Replaced yaml.load() with yaml.safe_load() for safe deserialization",
+                    finding=finding,
+                    start_line=finding.line_number,
+                    end_line=finding.line_number,
+                )
         return self._add_warning_comment(finding, source)
 
     def _fix_hardcoded_secret(self, finding: Finding, source: str, context: AgentContext) -> Patch:
@@ -210,16 +246,17 @@ class CoderAgent(BaseAgent):
         if 0 <= idx < len(lines):
             original = lines[idx]
             fixed = original.replace("hashlib.md5", "hashlib.sha256").replace("hashlib.sha1", "hashlib.sha256")
-            lines[idx] = fixed
-            return Patch(
-                file_path=finding.file_path,
-                original_code=source,
-                patched_code="".join(lines),
-                description="Replaced weak hash (MD5/SHA-1) with SHA-256",
-                finding=finding,
-                start_line=finding.line_number,
-                end_line=finding.line_number,
-            )
+            if fixed != original:
+                lines[idx] = fixed
+                return Patch(
+                    file_path=finding.file_path,
+                    original_code=source,
+                    patched_code="".join(lines),
+                    description="Replaced weak hash (MD5/SHA-1) with SHA-256",
+                    finding=finding,
+                    start_line=finding.line_number,
+                    end_line=finding.line_number,
+                )
         return self._add_warning_comment(finding, source)
 
     def _fix_weak_random(self, finding: Finding, source: str, context: AgentContext) -> Patch:
@@ -228,8 +265,14 @@ class CoderAgent(BaseAgent):
         if 0 <= idx < len(lines):
             original = lines[idx]
             fixed = original
-            fixed = re.sub(r"random\.random\(\)", "secrets.randbelow(2**32) / 2**32", fixed)
-            fixed = re.sub(r"random\.randint\(([^)]+)\)", r"secrets.randbelow(\1[1] - \1[0] + 1) + \1[0]", fixed)
+            fixed = re.sub(r"\brandom\.random\(\)", "secrets.randbelow(2**32) / 2**32", fixed)
+            fixed = re.sub(
+                r"\brandom\.randint\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)",
+                lambda m: f"secrets.randbelow(({m.group(2)}) - ({m.group(1)}) + 1) + ({m.group(1)})",
+                fixed,
+            )
+            fixed = re.sub(r"\brandom\.choice\(", "secrets.choice(", fixed)
+            fixed = re.sub(r"\brandom\.getrandbits\(", "secrets.randbits(", fixed)
             if fixed != original:
                 lines[idx] = fixed
                 return Patch(
@@ -247,16 +290,19 @@ class CoderAgent(BaseAgent):
         lines = source.splitlines(keepends=True)
         idx = finding.line_number - 1
         if 0 <= idx < len(lines):
-            lines[idx] = lines[idx].replace("verify=False", "verify=True")
-            return Patch(
-                file_path=finding.file_path,
-                original_code=source,
-                patched_code="".join(lines),
-                description="Enabled SSL certificate verification",
-                finding=finding,
-                start_line=finding.line_number,
-                end_line=finding.line_number,
-            )
+            original = lines[idx]
+            fixed = re.sub(r"\bverify\s*=\s*False\b", "verify=True", original)
+            if fixed != original:
+                lines[idx] = fixed
+                return Patch(
+                    file_path=finding.file_path,
+                    original_code=source,
+                    patched_code="".join(lines),
+                    description="Enabled SSL certificate verification",
+                    finding=finding,
+                    start_line=finding.line_number,
+                    end_line=finding.line_number,
+                )
         return self._add_warning_comment(finding, source)
 
     def _fix_cpp_strcpy(self, finding: Finding, source: str, context: AgentContext) -> Patch:

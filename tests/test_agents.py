@@ -194,6 +194,52 @@ class TestCoderAgent:
                     # Warning comments may break syntax in edge cases; that's acceptable
                     pass
 
+    def test_weak_random_fixes_produce_valid_executable_python(self, tmp_path):
+        import ast
+        import secrets
+
+        target = tmp_path / "rand_sample.py"
+        target.write_text(
+            "import random\n"
+            "def pick_num():\n"
+            "    return random.randint(1, 10)\n"
+            "def pick_item(items):\n"
+            "    return random.choice(items)\n"
+            "def pick_bits():\n"
+            "    return random.getrandbits(8)\n",
+            encoding="utf-8",
+        )
+        context = AnalyzerAgent(config={"min_severity": "info"}).execute(AgentContext(target_path=str(target)))
+        context = CoderAgent().execute(context)
+
+        assert len(context.patches) == 3
+        combined = context.patches[0].original_code
+        from ai_crypto_reviewer.agents.tester import _combine_patches
+        combined = _combine_patches(context.patches)
+        ast.parse(combined)
+        assert "secrets.randbelow" in combined
+        assert "[1]" not in combined
+        assert "secrets.choice(" in combined
+        assert "secrets.randbits(" in combined
+
+        ns = {"secrets": secrets}
+        exec(compile(combined, "<test_rand>", "exec"), ns)
+        assert 1 <= ns["pick_num"]() <= 10
+        assert ns["pick_item"](["a", "b"]) in {"a", "b"}
+        assert 0 <= ns["pick_bits"]() < 256
+
+    def test_same_line_overlapping_rules_prefer_single_fix_without_conflict(self, vulnerable_python_file):
+        from ai_crypto_reviewer.config import PipelineConfig
+        from ai_crypto_reviewer.orchestrator import SecurityReviewPipeline
+
+        report = SecurityReviewPipeline(PipelineConfig(target_path=vulnerable_python_file)).run()
+
+        assert report.patches
+        assert report.patch_application_status == "passed"
+        apply_results = [r for r in report.test_results if r.test_name.startswith("apply_patch:")]
+        assert len(apply_results) == len(report.patches)
+        assert all(r.passed for r in apply_results)
+
 
 class TestValidationAgent:
     def test_multiple_disjoint_patches_on_one_file_are_tested_together(self, tmp_path):
