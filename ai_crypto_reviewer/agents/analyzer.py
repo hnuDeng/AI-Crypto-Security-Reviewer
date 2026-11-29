@@ -84,7 +84,7 @@ class AnalyzerAgent(BaseAgent):
 
     def _discover_source_files(self, target_path: str) -> list[str]:
         """Discover all source files in the target path."""
-        target = Path(target_path)
+        target = Path(target_path).resolve()
         all_extensions = self.PYTHON_EXTENSIONS | self.CPP_EXTENSIONS
 
         if target.is_file():
@@ -97,7 +97,7 @@ class AnalyzerAgent(BaseAgent):
         }
 
         for root, dirs, filenames in os.walk(target):
-            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            dirs[:] = [d for d in dirs if d not in skip_dirs and not d.endswith(".egg-info")]
             for fname in filenames:
                 if Path(fname).suffix.lower() in all_extensions:
                     files.append(os.path.join(root, fname))
