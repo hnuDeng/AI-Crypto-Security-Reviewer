@@ -210,3 +210,12 @@ class TestSandbox:
 
         assert exit_code == 0, output
         assert "value = 'original'" in output
+def test_sandbox_workspace_uses_readable_names_and_keeps_copies_separate(tmp_path):
+    import re
+
+    source = tmp_path / "example.py"
+    source.write_text("value = 17\n", encoding="utf-8")
+    with Sandbox(str(source)) as first, Sandbox(str(source)) as second:
+        assert first.sandbox_path != second.sandbox_path
+        assert re.fullmatch(r"crypto_review(?:_v[0-9]+)?", first.sandbox_path.name)
+        assert re.fullmatch(r"crypto_review(?:_v[0-9]+)?", second.sandbox_path.name)

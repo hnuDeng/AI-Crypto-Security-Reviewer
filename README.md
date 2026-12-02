@@ -114,6 +114,37 @@ ai-crypto-reviewer path/to/project/ --no-patch
 python -m ai_crypto_reviewer path/to/project/
 ```
 
+### Offline evidence review
+
+```bash
+python -m ai_crypto_reviewer path/to/project --evidence --write-baseline --cache review_cache.sqlite --html --sarif -o first_review
+python -m ai_crypto_reviewer path/to/project --evidence --baseline first_review/review_baseline.json --cache review_cache.sqlite --html --sarif -o next_review
+python -m ai_crypto_reviewer --evaluate
+```
+
+Evidence mode reads source as text. It uses Python syntax and local bindings for selected call policies, and labelled pattern matches for C/C++ and a small set of Python checks. The default `ast-flow` mode adds bounded assignment, string concatenation, branch joins and a widened loop pass. Input evidence includes `input()` and call names explicitly configured with repeatable `--source settings.read` flags. Unknown calls can preserve a possible origin in their arguments. Dynamic dispatch, cross-function flow, aliasing through mutable objects and unsupported control flow can limit coverage. Use `--mode ast` to omit value propagation or `--mode regex` for the legacy pattern comparison.
+
+The JSON and SARIF reports include locations, scope, rule version, fingerprints and known source-to-sink evidence. HTML includes code excerpts, suppression reasons, baseline changes and suggested diffs. An inline comment or a standalone comment immediately above a finding can suppress one occurrence using `# reviewer: ignore SEC101 -- reason`. Invalid or unused directives are shown in scan diagnostics.
+
+Compare a baseline against the same target and scan policy. A unique unchanged fingerprint is `existing`. A uniquely identified finding can be `missing` after a complete relevant scan. Truncation, failed source analysis and ambiguous duplicates can leave earlier results `unverified`. The optional SQLite cache reuses file results across scans for matching content, configuration and engine/rule versions. Report files keep readable version suffixes when the same output directory is reused.
+
+The patch template handles a builtin literal-evaluation call when it is the complete value of an assignment or return. Evidence mode checks proposed changes in memory with the initial scan engine and reports the target result and any newly detected high-risk rules. It never applies patches or executes project code. Use `--no-patch` to skip suggestions. The command returns 3 for critical findings, 2 for high findings or incomplete coverage, 1 for invalid input or output errors, and 0 otherwise.
+
+#### Run the supplied demonstration
+
+From the repository root in PowerShell, use a fresh `review_output/evidence_demo` directory for each walkthrough:
+
+```powershell
+New-Item -ItemType Directory review_output/evidence_demo/fixture
+Copy-Item examples/evidence_review/baseline.py.txt review_output/evidence_demo/fixture/sample.py
+python -m ai_crypto_reviewer review_output/evidence_demo/fixture --evidence --write-baseline --cache review_output/evidence_demo/review_cache.sqlite -o review_output/evidence_demo/first
+Rename-Item review_output/evidence_demo/fixture/sample.py baseline_source.txt
+Copy-Item examples/evidence_review/changed.py.txt review_output/evidence_demo/fixture/sample.py
+python -m ai_crypto_reviewer review_output/evidence_demo/fixture --evidence --baseline review_output/evidence_demo/first/review_baseline.json --cache review_output/evidence_demo/review_cache.sqlite --html --sarif -o review_output/evidence_demo/changed
+```
+
+The first scan records the weak-hash policy finding. The second records it as `existing`, reports the new literal-evaluation finding and statically checks the suggested replacement. The source files are handwritten demonstration inputs. The evaluation command compares regex, AST and AST with flow across separate development and acceptance syntax families. It matches labels one-to-one by rule, line interval and optional source and sink. It records duplicate findings, parse coverage and local runtime. The counts describe this synthetic corpus.
+
 ### Python API
 
 Integrate the reviewer into your own Python scripts:

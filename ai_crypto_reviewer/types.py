@@ -51,6 +51,22 @@ class Finding:
         text = f"{self.rule_id} {self.message} {self.category} {self.code_snippet}".lower()
         return any(kw in text for kw in crypto_keywords)
 
+    def to_dict(self) -> dict[str, Any]:
+        result = {
+            "rule_id": self.rule_id,
+            "severity": self.severity.value,
+            "message": self.message,
+            "file": self.file_path,
+            "line": self.line_number,
+            "category": self.category,
+            "tool": self.tool,
+            "crypto_related": self.is_crypto_related,
+        }
+        if "fingerprint" in self.metadata:
+            result.update(self.metadata, end_line=self.end_line or self.line_number,
+                          snippet=self.code_snippet, recommendation=self.recommendation)
+        return result
+
 
 @dataclass
 class Patch:
@@ -102,6 +118,10 @@ class ReviewReport:
     agent_outputs: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     summary: str = ""
+    scan: dict[str, Any] = field(default_factory=dict)
+    suppressed_findings: list[Finding] = field(default_factory=list)
+    baseline_changes: list[dict[str, Any]] = field(default_factory=list)
+    static_rescans: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def critical_findings(self) -> list[Finding]:
@@ -151,7 +171,7 @@ class ReviewReport:
         from ai_crypto_reviewer.risk import compute_risk_score, risk_level
 
         score = compute_risk_score(self.findings)
-        return {
+        result = {
             "target_path": self.target_path,
             "total_findings": len(self.findings),
             "critical_count": len(self.critical_findings),
@@ -187,17 +207,11 @@ class ReviewReport:
             "errors": self.errors,
             "risk_score": score,
             "risk_level": risk_level(score),
-            "findings": [
-                {
-                    "rule_id": f.rule_id,
-                    "severity": f.severity.value,
-                    "message": f.message,
-                    "file": f.file_path,
-                    "line": f.line_number,
-                    "category": f.category,
-                    "tool": f.tool,
-                    "crypto_related": f.is_crypto_related,
-                }
-                for f in self.findings
-            ],
+            "findings": [finding.to_dict() for finding in self.findings],
         }
+        if self.scan:
+            result.update(scan=self.scan, baseline_changes=self.baseline_changes,
+                          suppressed_findings=[finding.to_dict() for finding in self.suppressed_findings])
+            for row, patch, rescan in zip(result["patches"], self.patches, self.static_rescans):
+                row.update(diff=patch.diff, static_rescan=rescan)
+        return result

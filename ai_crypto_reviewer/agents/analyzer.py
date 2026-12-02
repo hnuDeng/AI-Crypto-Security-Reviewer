@@ -76,7 +76,7 @@ class AnalyzerAgent(BaseAgent):
         # Limit total findings
         max_findings = self.config.get("max_findings", 500)
         if len(filtered) > max_findings:
-            filtered = sorted(filtered, key=lambda f: list(Severity).index(f.severity), reverse=True)[:max_findings]
+            filtered = sorted(filtered, key=lambda f: list(Severity).index(f.severity))[:max_findings]
 
         context.findings = filtered
         self.log(f"Analysis complete: {len(filtered)} findings ({len(all_findings)} total before filtering)")

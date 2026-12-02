@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 from ai_crypto_reviewer.types import Finding, ReviewReport, Severity
 
@@ -65,6 +66,36 @@ def finding_to_sarif_result(finding: Finding) -> dict[str, Any]:
     if finding.recommendation:
         result.setdefault("properties", {})["recommendation"] = finding.recommendation
 
+    metadata = finding.metadata
+    if "fingerprint" in metadata:
+        physical = result["locations"][0]["physicalLocation"]
+        uri = quote(finding.file_path.replace("\\", "/"), safe="/")
+        physical["artifactLocation"]["uri"] = uri
+        region = physical["region"]
+        if "column" in metadata:
+            region.update(startColumn=metadata["column"], endColumn=metadata["end_column"])
+        result["partialFingerprints"] = {"reviewer/v1": metadata["fingerprint"]}
+        properties = result.setdefault("properties", {})
+        for key in ("scope", "capability", "rule_version", "evidence", "baseline_state"):
+            if key in metadata:
+                properties[key] = metadata[key]
+        state = {"existing": "unchanged", "new": "new"}.get(metadata.get("baseline_state"))
+        if state:
+            result["baselineState"] = state
+        if "suppression" in metadata:
+            result["suppressions"] = [{"kind": "inSource", "justification": metadata["suppression"]["reason"]}]
+        if origins := metadata["evidence"]["sources"]:
+            locations = [
+                {"location": {"physicalLocation": {
+                    "artifactLocation": {"uri": uri}, "region": {"startLine": origin["line"]},
+                }, "message": {"text": origin["name"]}}}
+                for origin in origins
+            ]
+            sink = {"location": {
+                "physicalLocation": physical, "message": {"text": metadata["evidence"]["sink"]},
+            }}
+            result["codeFlows"] = [{"threadFlows": [{"locations": [origin, sink]} for origin in locations]}]
+
     return result
 
 
@@ -98,7 +129,7 @@ def report_to_sarif(report: ReviewReport) -> dict[str, Any]:
     rules_seen: dict[str, dict] = {}
     results = []
 
-    for finding in report.findings:
+    for finding in report.findings + report.suppressed_findings:
         if finding.rule_id not in rules_seen:
             rules_seen[finding.rule_id] = finding_to_sarif_rule(finding)
         results.append(finding_to_sarif_result(finding))
@@ -118,7 +149,7 @@ def report_to_sarif(report: ReviewReport) -> dict[str, Any]:
                 },
                 "invocations": [
                     {
-                        "executionSuccessful": not report.errors,
+                        "executionSuccessful": not report.errors and report.scan.get("complete", True),
                         "endTimeUtc": datetime.now(timezone.utc).isoformat(),
                     }
                 ],
@@ -141,6 +172,11 @@ def report_to_sarif(report: ReviewReport) -> dict[str, Any]:
             }
         ],
     }
+
+    if report.scan:
+        run = sarif["runs"][0]
+        run["columnKind"] = "unicodeCodePoints"
+        run["properties"].update(scan=report.scan, baselineChanges=report.baseline_changes)
 
     return sarif
 

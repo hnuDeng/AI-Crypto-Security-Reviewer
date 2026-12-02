@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import shutil
 import subprocess
@@ -23,6 +24,8 @@ class Sandbox:
         self.target_path = Path(target_path).resolve()
         self.cleanup = cleanup
         self._sandbox_dir: Path | None = None
+        self._sandbox_identity: tuple[int, int] | None = None
+        self._sandbox_parent: Path | None = None
         self._original_cwd = os.getcwd()
 
     @property
@@ -36,22 +39,37 @@ class Sandbox:
         if not self.target_path.exists():
             raise EnvironmentError(f"Target path does not exist: {self.target_path}")
 
-        self._sandbox_dir = Path(tempfile.mkdtemp(prefix="crypto_review_"))
+        if self._sandbox_dir is not None:
+            return self.sandbox_path
+        self._sandbox_parent = Path(tempfile.gettempdir()).resolve()
+        for version in itertools.count(1):
+            name = "crypto_review" if version == 1 else f"crypto_review_v{version}"
+            directory = self._sandbox_parent / name
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                continue
+            identity = directory.lstat()
+            self._sandbox_dir = directory
+            self._sandbox_identity = (identity.st_dev, identity.st_ino)
+            break
 
-        if self.target_path.is_file():
-            dest = self._sandbox_dir / self.target_path.name
-            shutil.copy2(self.target_path, dest)
-        else:
-            # Copy directory, excluding common large/irrelevant dirs
-            dest = self._sandbox_dir / self.target_path.name
-            shutil.copytree(
-                self.target_path,
-                dest,
-                ignore=shutil.ignore_patterns(
-                    "__pycache__", ".git", "node_modules", ".venv", "venv",
-                    "*.pyc", ".tox", "*.egg-info", "dist", "build",
-                ),
-            )
+        try:
+            destination = self.sandbox_path / self.target_path.name
+            if self.target_path.is_file():
+                shutil.copy2(self.target_path, destination)
+            else:
+                shutil.copytree(
+                    self.target_path,
+                    destination,
+                    ignore=shutil.ignore_patterns(
+                        "__pycache__", ".git", "node_modules", ".venv", "venv",
+                        "*.pyc", ".tox", "*.egg-info", "dist", "build",
+                    ),
+                )
+        except BaseException:
+            self.cleanup_sandbox()
+            raise
 
         return self.sandbox_path
 
@@ -156,12 +174,21 @@ class Sandbox:
 
     def cleanup_sandbox(self) -> None:
         """Remove the sandbox directory."""
-        if self._sandbox_dir and self._sandbox_dir.exists():
-            try:
-                shutil.rmtree(self._sandbox_dir, ignore_errors=True)
-            except Exception:
-                pass
+        directory = self._sandbox_dir
+        if directory is None:
+            return
+        try:
+            identity = directory.lstat()
+            if (directory.parent == self._sandbox_parent and directory.resolve() == directory
+                    and not directory.is_symlink()
+                    and (identity.st_dev, identity.st_ino) == self._sandbox_identity):
+                shutil.rmtree(directory, ignore_errors=True)
+        except OSError:
+            pass
+        finally:
             self._sandbox_dir = None
+            self._sandbox_identity = None
+            self._sandbox_parent = None
 
     def __enter__(self) -> Sandbox:
         self.create()

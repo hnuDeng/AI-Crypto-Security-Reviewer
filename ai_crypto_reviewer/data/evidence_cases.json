@@ -1,0 +1,55 @@
+[
+  {
+    "id": "qualified-hash",
+    "split": "development",
+    "family": "qualified_crypto",
+    "source": "from hashlib import md5 as checksum\nchecksum(b'blue')\n",
+    "labels": [{"rule_id": "SEC113", "lines": [2, 2], "sink": "hashlib.md5"}]
+  },
+  {
+    "id": "comment-boundary",
+    "split": "development",
+    "family": "lexical_comments",
+    "source": "# eval('17')\nlabel = 'yaml.load(data)'\n",
+    "labels": []
+  },
+  {
+    "id": "parameter-binding",
+    "split": "development",
+    "family": "parameter_shadow",
+    "source": "def render(eval):\n    return eval('17')\n",
+    "labels": []
+  },
+  {
+    "id": "shell-setting",
+    "split": "acceptance",
+    "family": "local_branch_settings",
+    "source": "import subprocess as process\ndef inspect(flag):\n    setting = input()\n    if flag:\n        setting = 'fixed'\n    shell_enabled = True\n    process.run(setting, shell=shell_enabled)\n",
+    "labels": [{"rule_id": "SEC105", "lines": [7, 7], "sink": "subprocess.run", "source": "builtins.input"}]
+  },
+  {
+    "id": "safe-yaml-parameter",
+    "split": "acceptance",
+    "family": "loader_argument",
+    "source": "import yaml\nloader = yaml.SafeLoader\nyaml.load('color: blue', Loader=loader)\n",
+    "labels": []
+  },
+  {
+    "id": "same-policy-two-sites",
+    "split": "acceptance",
+    "family": "multiline_occurrences",
+    "source": "a = eval(\n    '17'\n)\nb = eval('18')\n",
+    "labels": [
+      {"rule_id": "SEC101", "lines": [1, 3], "sink": "builtins.eval"},
+      {"rule_id": "SEC101", "lines": [4, 4], "sink": "builtins.eval"}
+    ]
+  },
+  {
+    "id": "invalid-source",
+    "split": "acceptance",
+    "family": "parse_errors",
+    "source": "def incomplete(\n",
+    "expected_status": "parse_error",
+    "labels": []
+  }
+]

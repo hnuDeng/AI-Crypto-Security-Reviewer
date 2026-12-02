@@ -1,0 +1,3 @@
+import hashlib
+
+checksum = hashlib.md5(b"blue")

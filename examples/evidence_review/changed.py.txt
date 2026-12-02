@@ -1,0 +1,5 @@
+# Handwritten defensive policy example
+import hashlib
+
+checksum = hashlib.md5(b"blue")
+result = eval("17")
